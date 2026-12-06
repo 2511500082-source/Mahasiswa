@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import retrofit2.Response
+import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
 
@@ -32,6 +34,24 @@ class MainActivity : AppCompatActivity() {
             loadData()
         }
     }
+
+    // P12: launcher edit, pola sama seperti tambah
+    private val editLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) loadData()
+    }
+
+    private fun setupRecyclerView() {
+        adapter = MahasiswaAdapter(
+            onItemClick = { mahasiswa -> showDetail(mahasiswa.id) },
+            onEdit = { mahasiswa -> bukaEdit(mahasiswa) },
+            onHapus = { mahasiswa -> konfirmasiHapus(mahasiswa) }
+        )
+        binding.rvMahasiswa.layoutManager = LinearLayoutManager(this)
+        binding.rvMahasiswa.adapter = adapter
+    }
+
     // onCreate, setupRecyclerView, loadData, showDetail: sama seperti P10 ...
 
     private fun setupActions() {
@@ -41,18 +61,76 @@ class MainActivity : AppCompatActivity() {
                 Intent(this, TambahMahasiswaActivity::class.java)
             )
         }
-
         binding.btnCari.setOnClickListener {
             val keyword = binding.etSearch.text.toString().trim()
             loadData(keyword.ifEmpty { null })
         }
-
         binding.btnReset.setOnClickListener {
             binding.etSearch.text?.clear()
             loadData()
         }
     }
 
+    // P12: kirim data awal ke EditMahasiswaActivity
+    private fun bukaEdit(m: com.a2511500082.mahasiswa.model.Mahasiswa) {
+        val intent = Intent(this, EditMahasiswaActivity::class.java).apply {
+            putExtra(EditMahasiswaActivity.EXTRA_ID, m.id)
+            putExtra(EditMahasiswaActivity.EXTRA_NAMA, m.nama)
+            putExtra(EditMahasiswaActivity.EXTRA_NIM, m.nim)
+            putExtra(EditMahasiswaActivity.EXTRA_JURUSAN, m.jurusan)
+        }
+        editLauncher.launch(intent)
+    }
+
+    // P12: DELETE dengan konfirmasi
+    private fun konfirmasiHapus(m: com.a2511500082.mahasiswa.model.Mahasiswa) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus?")
+            .setMessage("Yakin hapus ${m.nama} (${m.nim})? Tindakan tidak bisa dibatalkan.")
+            .setPositiveButton("Hapus") { _, _ -> hapus(m.id) }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun hapus(id: String) {
+        lifecycleScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    ApiConfig.getApiService().deleteMahasiswa(id)
+                }
+                if (response.isSuccessful && response.body()?.status == true) {
+                    Toast.makeText(this@MainActivity, "Dihapus", Toast.LENGTH_SHORT).show()
+                    loadData()
+                } else {
+                    val code = response.code()
+                    val msg = if (response.body() != null) {
+                        response.body()?.message ?: response.message()
+                    } else {
+                        parseErrorMessage(response)
+                    }
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Gagal hapus ($code): $msg",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Gagal hapus (${e.localizedMessage})", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun parseErrorMessage(response: Response<*>): String {
+        return try {
+            val raw = response.errorBody()?.string()
+            if (raw.isNullOrEmpty()) return response.message()
+            JSONObject(raw).optString("message", response.message())
+        } catch (_: Exception) {
+            response.message()
+        }
+    }
+
+    // loadData() dan showDetail(): sama seperti P10-P11, tidak diubah
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -61,15 +139,6 @@ class MainActivity : AppCompatActivity() {
         setupRecyclerView()
         setupActions()
         loadData()
-    }
-
-    private fun setupRecyclerView() {
-        // klik item -> GET by ID untuk detail (persiapan PUT/DELETE di P12)
-        adapter = MahasiswaAdapter { mahasiswa ->
-            showDetail(mahasiswa.id)
-        }
-        binding.rvMahasiswa.layoutManager = LinearLayoutManager(this)
-        binding.rvMahasiswa.adapter = adapter
     }
 
     private fun loadData(keyword: String? = null) {
